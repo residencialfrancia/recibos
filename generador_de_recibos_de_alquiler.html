@@ -1,0 +1,806 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Generador de Recibos y Liquidaciones de Alquiler</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter & JetBrains Mono -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+    <!-- Font Awesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- html2canvas & jsPDF para exportar en 1 hoja exacta y JPG -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+    <style>
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            background-color: #f1f5f9;
+        }
+        /* Regla estricta para el recibo: compacto, 1 sola hoja, y el signo $ nunca salta de línea */
+        .ticket-card {
+            width: 480px;
+            max-width: 100%;
+            background-color: #ffffff;
+            color: #1e293b;
+            box-sizing: border-box;
+            page-break-inside: avoid;
+            break-inside: avoid;
+        }
+        .amount-cell {
+            font-family: 'JetBrains Mono', monospace;
+            white-space: nowrap !important;
+            word-break: keep-all !important;
+            text-align: right;
+            font-variant-numeric: tabular-nums;
+        }
+        /* Animación suave para notificaciones */
+        .toast-enter {
+            transform: translateY(0);
+            opacity: 1;
+        }
+        .toast-exit {
+            transform: translateY(20px);
+            opacity: 0;
+        }
+        /* Estilos de impresión directa por si usa Ctrl+P */
+        @media print {
+            body * {
+                visibility: hidden;
+            }
+            #ticket-capture-area, #ticket-capture-area * {
+                visibility: visible;
+            }
+            #ticket-capture-area {
+                position: fixed;
+                left: 0;
+                top: 0;
+                width: 100%;
+                box-shadow: none !important;
+                margin: 0 !important;
+                padding: 10mm !important;
+            }
+            @page {
+                size: 5in 7in;
+                margin: 0;
+            }
+        }
+    </style>
+</head>
+<body class="min-h-screen text-slate-800 flex flex-col">
+
+    <!-- Barra Superior -->
+    <header class="bg-slate-900 text-white shadow-md sticky top-0 z-30">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+            <div class="flex items-center gap-3">
+                <div class="bg-indigo-500 p-2 rounded-lg text-white flex items-center justify-center">
+                    <i class="fa-solid fa-file-invoice-dollar text-xl"></i>
+                </div>
+                <div>
+                    <h1 class="font-bold text-base sm:text-lg leading-tight">Generador de Liquidaciones</h1>
+                    <p class="text-xs text-slate-400 hidden sm:block">Comprobantes compactos en 1 hoja (PDF y JPG)</p>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-2 sm:gap-3">
+                <button onclick="copySourceCode()" class="bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs sm:text-sm font-medium px-3 py-2 rounded-lg transition flex items-center gap-2" title="Copiar todo el código HTML para subir a GitHub">
+                    <i class="fa-brands fa-github text-base"></i>
+                    <span class="hidden md:inline">Copiar HTML para GitHub</span>
+                </button>
+                <button onclick="downloadJPG()" id="btn-jpg" class="bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-semibold px-3.5 py-2 rounded-lg shadow transition flex items-center gap-2">
+                    <i class="fa-regular fa-image"></i>
+                    <span>Descargar JPG</span>
+                </button>
+                <button onclick="downloadPDF()" id="btn-pdf" class="bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-semibold px-3.5 py-2 rounded-lg shadow transition flex items-center gap-2">
+                    <i class="fa-solid fa-file-pdf"></i>
+                    <span>Descargar PDF</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Contenido Principal -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+
+        <!-- COLUMNA IZQUIERDA: Panel de Edición -->
+        <div class="lg:col-span-7 space-y-6">
+
+            <!-- 1. Plantillas Rápidas (Inquilinos Frecuentes) -->
+            <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
+                <div class="flex items-center justify-between mb-3">
+                    <h2 class="text-sm font-bold uppercase tracking-wider text-slate-700 flex items-center gap-2">
+                        <i class="fa-solid fa-bolt text-amber-500"></i>
+                        Inquilinos / Plantillas Rápidas
+                    </h2>
+                    <button onclick="saveCurrentAsPreset()" class="text-xs bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-semibold px-2.5 py-1.5 rounded-lg transition flex items-center gap-1.5">
+                        <i class="fa-solid fa-bookmark"></i> Guardar actual como plantilla
+                    </button>
+                </div>
+                <p class="text-xs text-slate-500 mb-3">Hacé clic en cualquiera de tus propiedades para cargar todos sus datos automáticamente:</p>
+                
+                <div id="presets-container" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <!-- Se llena dinámicamente por JS -->
+                </div>
+            </section>
+
+            <!-- 2. Datos del Inquilino y Propiedad -->
+            <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-5 space-y-4">
+                <h2 class="text-sm font-bold uppercase tracking-wider text-slate-700 flex items-center gap-2 border-b border-slate-100 pb-2.5">
+                    <i class="fa-solid fa-house-user text-indigo-600"></i>
+                    Datos del Comprobante e Inquilino
+                </h2>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-600 uppercase mb-1">Nombre del Inquilino/a</label>
+                        <input type="text" id="input-tenant" oninput="updatePreview()" placeholder="Ej: Mamelucco Marianela y Jaime Juan" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-600 uppercase mb-1">Propiedad / Dirección</label>
+                        <input type="text" id="input-property" oninput="updatePreview()" placeholder="Ej: BOER 731" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none">
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-600 uppercase mb-1">Período a Cobrar</label>
+                        <input type="text" id="input-period" oninput="updatePreview()" placeholder="Ej: Noviembre 2026" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-600 uppercase mb-1">Título del Ticket</label>
+                        <input type="text" id="input-title" oninput="updatePreview()" value="LIQUIDACIÓN DE PAGO" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none">
+                    </div>
+                    <div>
+                        <div class="flex items-center justify-between mb-1">
+                            <label class="text-xs font-semibold text-slate-600 uppercase">Fecha Emisión</label>
+                            <label class="inline-flex items-center cursor-pointer text-xs text-slate-500">
+                                <input type="checkbox" id="toggle-issue-date" onchange="updatePreview()" class="rounded text-indigo-600 mr-1"> Mostrar
+                            </label>
+                        </div>
+                        <input type="text" id="input-issue-date" oninput="updatePreview()" placeholder="Ej: 06/11/2026" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none">
+                    </div>
+                </div>
+
+                <!-- Control de Fechas de Contrato -->
+                <div class="bg-slate-50 p-3.5 rounded-lg border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <label class="inline-flex items-center cursor-pointer select-none">
+                        <input type="checkbox" id="toggle-contract" onchange="toggleContractInput()" class="w-4 h-4 text-indigo-600 rounded border-slate-300 focus:ring-indigo-500">
+                        <span class="ml-2 text-sm font-semibold text-slate-700">Incluir fechas de contrato en el recibo</span>
+                    </label>
+                    <div id="contract-input-wrapper" class="flex-1 max-w-xs">
+                        <input type="text" id="input-contract" oninput="updatePreview()" placeholder="Ej: 01/09/2026 al 31/10/2028" class="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-sm bg-white focus:ring-2 focus:ring-indigo-500 outline-none">
+                    </div>
+                </div>
+            </section>
+
+            <!-- 3. Conceptos e Importes -->
+            <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-5 space-y-4">
+                <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+                    <h2 class="text-sm font-bold uppercase tracking-wider text-slate-700 flex items-center gap-2">
+                        <i class="fa-solid fa-list-check text-indigo-600"></i>
+                        Conceptos a Cobrar
+                    </h2>
+                    <label class="inline-flex items-center cursor-pointer text-xs text-slate-600 font-medium">
+                        <input type="checkbox" id="toggle-always-decimals" onchange="updatePreview()" class="rounded text-indigo-600 mr-1.5">
+                        Mostrar siempre ",00" en números redondos
+                    </label>
+                </div>
+
+                <!-- Botones para agregar conceptos frecuentes rápido -->
+                <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="text-xs text-slate-400 mr-1">Agregar rápido:</span>
+                    <button onclick="addConceptRow('ALQUILER', 0)" class="text-xs bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-700 font-medium px-2.5 py-1 rounded-md border border-slate-200 transition">+ Alquiler</button>
+                    <button onclick="addConceptRow('TASAS MUNICIPALES CUOTA 11/2026', 0)" class="text-xs bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-700 font-medium px-2.5 py-1 rounded-md border border-slate-200 transition">+ Tasas Municipales</button>
+                    <button onclick="addConceptRow('AGUAS SANTAFESINAS', 0)" class="text-xs bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-700 font-medium px-2.5 py-1 rounded-md border border-slate-200 transition">+ Aguas Santafesinas</button>
+                    <button onclick="addConceptRow('EPE', 0)" class="text-xs bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-700 font-medium px-2.5 py-1 rounded-md border border-slate-200 transition">+ EPE</button>
+                    <button onclick="addConceptRow('EXPENSAS', 0)" class="text-xs bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-700 font-medium px-2.5 py-1 rounded-md border border-slate-200 transition">+ Expensas</button>
+                </div>
+
+                <!-- Lista dinámica de filas -->
+                <div id="items-editor-list" class="space-y-2.5">
+                    <!-- Generado por JS -->
+                </div>
+
+                <button onclick="addConceptRow('', 0)" class="w-full py-2 border-2 border-dashed border-slate-300 hover:border-indigo-400 text-slate-600 hover:text-indigo-600 rounded-lg text-sm font-semibold transition flex items-center justify-center gap-2">
+                    <i class="fa-solid fa-plus"></i> Agregar otro concepto en blanco
+                </button>
+            </section>
+
+            <!-- 4. Opciones de Pie de Página -->
+            <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-5 space-y-3">
+                <div class="flex items-center justify-between">
+                    <h2 class="text-sm font-bold uppercase tracking-wider text-slate-700 flex items-center gap-2">
+                        <i class="fa-solid fa-circle-info text-indigo-600"></i>
+                        Nota al Pie (Sin Validez Fiscal)
+                    </h2>
+                    <label class="inline-flex items-center cursor-pointer text-xs font-semibold text-slate-600">
+                        <input type="checkbox" id="toggle-disclaimer" checked onchange="updatePreview()" class="rounded text-indigo-600 mr-1.5">
+                        Mostrar nota al pie
+                    </label>
+                </div>
+                <input type="text" id="input-disclaimer" oninput="updatePreview()" value="Documento de carácter informativo. No válido como factura o comprobante legal." class="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs text-slate-600 focus:ring-2 focus:ring-indigo-500 outline-none">
+            </section>
+
+        </div>
+
+        <!-- COLUMNA DERECHA: Vista Previa en Tiempo Real -->
+        <div class="lg:col-span-5 lg:sticky lg:top-24 flex flex-col items-center">
+            
+            <div class="w-full flex items-center justify-between mb-3 px-1">
+                <span class="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                    <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                    Vista Previa Exacta (1 Hoja Compacta)
+                </span>
+                <span class="text-xs text-slate-400">Formato 5×7" • Sin corte de línea</span>
+            </div>
+
+            <!-- Contenedor Sombra Exterior -->
+            <div class="w-full flex justify-center bg-slate-200/70 p-4 sm:p-6 rounded-2xl border border-slate-300/80 shadow-inner overflow-x-auto">
+                
+                <!-- TARJETA / RECIBO QUE SE EXPORTA A PDF Y JPG -->
+                <div id="ticket-capture-area" class="ticket-card rounded-lg shadow-lg p-6 border border-slate-200 flex flex-col justify-between">
+                    
+                    <div>
+                        <!-- Encabezado del Recibo -->
+                        <div class="flex justify-between items-start border-b-2 border-slate-800 pb-3.5 mb-4 gap-3">
+                            <div>
+                                <h1 id="preview-title" class="text-lg font-extrabold text-slate-900 tracking-tight uppercase leading-snug">
+                                    LIQUIDACIÓN DE PAGO
+                                </h1>
+                                <p class="text-xs text-slate-500 font-medium mt-0.5">Comprobante interno de cobro</p>
+                            </div>
+                            <div class="text-right shrink-0">
+                                <div id="preview-period-badge" class="inline-block bg-slate-100 border border-slate-300 text-slate-800 text-xs font-bold px-2.5 py-1 rounded uppercase tracking-wide">
+                                    Noviembre 2026
+                                </div>
+                                <div id="preview-issue-date-row" class="text-[11px] text-slate-500 mt-1 hidden">
+                                    Fecha: <span id="preview-issue-date" class="font-semibold text-slate-700">06/11/2026</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Caja de Datos del Inquilino -->
+                        <div class="bg-slate-50 border border-slate-200 rounded-md p-3.5 mb-4">
+                            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-200 pb-1.5 mb-2.5">
+                                Datos del Inquilino y Propiedad
+                            </div>
+                            <div class="space-y-2 text-xs">
+                                <div class="flex items-baseline justify-between gap-4">
+                                    <span class="text-slate-500 font-medium uppercase text-[11px] shrink-0">Inquilino:</span>
+                                    <span id="preview-tenant" class="font-bold text-slate-800 text-right">Mamelucco Marianela y Jaime Juan</span>
+                                </div>
+                                <div class="flex items-baseline justify-between gap-4">
+                                    <span class="text-slate-500 font-medium uppercase text-[11px] shrink-0">Propiedad:</span>
+                                    <span id="preview-property" class="font-bold text-slate-800 text-right">BOER 731</span>
+                                </div>
+                                <div id="preview-contract-row" class="flex items-baseline justify-between gap-4 pt-1 border-t border-slate-200/70 hidden">
+                                    <span class="text-slate-500 font-medium uppercase text-[11px] shrink-0">Vigencia Contrato:</span>
+                                    <span id="preview-contract" class="font-semibold text-slate-700 text-right">01/09/2026 al 31/10/2028</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Tabla de Conceptos -->
+                        <table class="w-full border-collapse mb-4">
+                            <thead>
+                                <tr class="bg-slate-100 border-y border-slate-300 text-slate-600 text-[11px] font-bold uppercase">
+                                    <th class="py-2 px-2.5 text-left">Concepto</th>
+                                    <th class="py-2 px-2.5 text-right w-36 amount-cell">Importe</th>
+                                </tr>
+                            </thead>
+                            <tbody id="preview-items-tbody" class="divide-y divide-slate-200 text-xs">
+                                <!-- Filas renderizadas por JS -->
+                            </tbody>
+                        </table>
+
+                        <!-- Caja de Total -->
+                        <div class="flex justify-end mt-4">
+                            <div class="bg-slate-900 text-white px-4 py-3 rounded-md flex items-center justify-between gap-6 w-full sm:w-auto min-w-[240px]">
+                                <span class="text-xs font-bold uppercase tracking-wider text-slate-300">Total a Pagar</span>
+                                <span id="preview-total" class="text-lg font-bold amount-cell text-white">$&nbsp;300.000</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Pie del Recibo -->
+                    <div class="mt-5 pt-3 border-t border-slate-200">
+                        <p id="preview-disclaimer" class="text-[10px] text-center text-slate-400 italic leading-normal">
+                            Documento de carácter informativo. No válido como factura o comprobante legal.
+                        </p>
+                    </div>
+
+                </div>
+            </div>
+
+            <!-- Botones inferiores de acción rápida en móvil -->
+            <div class="w-full grid grid-cols-2 gap-3 mt-4">
+                <button onclick="downloadJPG()" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-semibold py-2.5 px-4 rounded-xl shadow text-sm flex items-center justify-center gap-2 transition">
+                    <i class="fa-regular fa-image"></i> Descargar en JPG
+                </button>
+                <button onclick="downloadPDF()" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-semibold py-2.5 px-4 rounded-xl shadow text-sm flex items-center justify-center gap-2 transition">
+                    <i class="fa-solid fa-file-pdf"></i> Descargar en PDF
+                </button>
+            </div>
+        </div>
+
+    </main>
+
+    <!-- Notificación Toast Flotante -->
+    <div id="toast" class="fixed bottom-5 right-5 z-50 bg-slate-900 text-white px-4 py-3 rounded-xl shadow-xl border border-slate-700 flex items-center gap-3 transition-all duration-300 toast-exit pointer-events-none">
+        <i id="toast-icon" class="fa-solid fa-circle-check text-emerald-400 text-lg"></i>
+        <span id="toast-message" class="text-sm font-medium">Acción completada</span>
+    </div>
+
+    <script>
+        // Plantillas predeterminadas con todos los datos usados por el usuario
+        const DEFAULT_PRESETS = [
+            {
+                id: 'boer-731',
+                label: 'BOER 731',
+                tenant: 'Mamelucco Marianela y Jaime Juan',
+                property: 'BOER 731',
+                period: 'Noviembre 2026',
+                showContract: false,
+                contract: '',
+                items: [
+                    { concept: 'ALQUILER NOVIEMBRE 2026', amount: 300000 }
+                ]
+            },
+            {
+                id: 'damas-664',
+                label: 'DAMAS MENDOCINAS 664',
+                tenant: 'Arias Victor Hugo',
+                property: 'DAMAS MENDOCINAS 664',
+                period: 'Noviembre 2026',
+                showContract: true,
+                contract: '01/09/2026 hasta 31/10/2028',
+                items: [
+                    { concept: 'ALQUILER', amount: 450000 },
+                    { concept: 'EPE', amount: 7737.58 },
+                    { concept: 'TASAS MUNICIPALES CUOTA 11/2026', amount: 12692.41 },
+                    { concept: 'AGUAS SANTAFESINAS', amount: 34663.11 }
+                ]
+            },
+            {
+                id: 'boer-727',
+                label: 'BOER 727',
+                tenant: 'Peralta Ivan Luciano',
+                property: 'BOER 727',
+                period: 'Noviembre 2026',
+                showContract: false,
+                contract: '',
+                items: [
+                    { concept: 'ALQUILER NOVIEMBRE 2026', amount: 280000 }
+                ]
+            },
+            {
+                id: 'warnes-976',
+                label: 'WARNES 976',
+                tenant: 'TRANI LUCIANO HERNAN',
+                property: 'WARNES 976',
+                period: 'Noviembre 2026',
+                showContract: true,
+                contract: '01-09-2026 al 31-08-2028',
+                items: [
+                    { concept: 'ALQUILER NOVIEMBRE 2026', amount: 650000 },
+                    { concept: 'TASAS MUNICIPALES CUOTA 11/2026', amount: 17871.75 },
+                    { concept: 'AGUAS SANTAFESINAS', amount: 45031.93 }
+                ]
+            }
+        ];
+
+        // Estado actual
+        let currentItems = [];
+        let presets = [];
+        let activePresetId = 'boer-731';
+
+        // Inicializar aplicación
+        window.addEventListener('DOMContentLoaded', () => {
+            loadPresetsFromStorage();
+            // Fecha de hoy por defecto
+            const today = new Date();
+            const dd = String(today.getDate()).padStart(2, '0');
+            const mm = String(today.getMonth() + 1).padStart(2, '0');
+            const yyyy = today.getFullYear();
+            document.getElementById('input-issue-date').value = `${dd}/${mm}/${yyyy}`;
+
+            // Cargar el último recibo pedido (Boer 731 - $300.000)
+            applyPreset('boer-731');
+        });
+
+        function loadPresetsFromStorage() {
+            try {
+                const saved = localStorage.getItem('alquiler_custom_presets_v1');
+                if (saved) {
+                    const custom = JSON.parse(saved);
+                    presets = [...DEFAULT_PRESETS, ...custom];
+                } else {
+                    presets = [...DEFAULT_PRESETS];
+                }
+            } catch (e) {
+                presets = [...DEFAULT_PRESETS];
+            }
+            renderPresetsButtons();
+        }
+
+        function renderPresetsButtons() {
+            const container = document.getElementById('presets-container');
+            container.innerHTML = '';
+
+            presets.forEach(preset => {
+                const isActive = preset.id === activePresetId;
+                const isCustom = !DEFAULT_PRESETS.some(d => d.id === preset.id);
+
+                const btn = document.createElement('div');
+                btn.className = `group relative flex items-center justify-between p-2.5 rounded-lg border text-left cursor-pointer transition ${
+                    isActive 
+                        ? 'bg-indigo-50/90 border-indigo-500 ring-1 ring-indigo-500' 
+                        : 'bg-slate-50 hover:bg-slate-100 border-slate-200'
+                }`;
+                btn.onclick = () => applyPreset(preset.id);
+
+                btn.innerHTML = `
+                    <div class="min-w-0 pr-2">
+                        <div class="text-xs font-bold text-slate-800 truncate flex items-center gap-1.5">
+                            <i class="fa-solid fa-building text-indigo-500 text-[11px]"></i>
+                            ${escapeHtml(preset.label)}
+                        </div>
+                        <div class="text-[11px] text-slate-500 truncate mt-0.5">${escapeHtml(preset.tenant)}</div>
+                    </div>
+                    <div class="flex items-center gap-1 shrink-0">
+                        ${isCustom ? `
+                            <button onclick="event.stopPropagation(); deleteCustomPreset('${preset.id}')" class="text-slate-400 hover:text-red-600 p-1 rounded" title="Eliminar plantilla">
+                                <i class="fa-solid fa-trash-can text-xs"></i>
+                            </button>
+                        ` : `
+                            <span class="text-[10px] font-semibold text-indigo-600 bg-indigo-100/80 px-2 py-0.5 rounded">Cargar</span>
+                        `}
+                    </div>
+                `;
+                container.appendChild(btn);
+            });
+        }
+
+        function applyPreset(presetId) {
+            const preset = presets.find(p => p.id === presetId);
+            if (!preset) return;
+
+            activePresetId = presetId;
+            document.getElementById('input-tenant').value = preset.tenant;
+            document.getElementById('input-property').value = preset.property;
+            document.getElementById('input-period').value = preset.period;
+            document.getElementById('toggle-contract').checked = preset.showContract;
+            document.getElementById('input-contract').value = preset.contract || '';
+
+            // Clonar items
+            currentItems = preset.items.map(item => ({
+                concept: item.concept,
+                amount: item.amount
+            }));
+
+            toggleContractInput(false);
+            renderItemsEditor();
+            renderPresetsButtons();
+            updatePreview();
+        }
+
+        function saveCurrentAsPreset() {
+            const property = document.getElementById('input-property').value.trim() || 'Nueva Propiedad';
+            const tenant = document.getElementById('input-tenant').value.trim() || 'Inquilino';
+            const period = document.getElementById('input-period').value.trim() || 'Noviembre 2026';
+            const showContract = document.getElementById('toggle-contract').checked;
+            const contract = document.getElementById('input-contract').value.trim();
+
+            const newPreset = {
+                id: 'custom-' + Date.now(),
+                label: property.toUpperCase(),
+                tenant,
+                property,
+                period,
+                showContract,
+                contract,
+                items: currentItems.map(i => ({ ...i }))
+            };
+
+            try {
+                const saved = JSON.parse(localStorage.getItem('alquiler_custom_presets_v1') || '[]');
+                saved.push(newPreset);
+                localStorage.setItem('alquiler_custom_presets_v1', JSON.stringify(saved));
+            } catch (e) {}
+
+            activePresetId = newPreset.id;
+            loadPresetsFromStorage();
+            showToast(`Plantilla "${newPreset.label}" guardada correctamente`);
+        }
+
+        function deleteCustomPreset(id) {
+            try {
+                const saved = JSON.parse(localStorage.getItem('alquiler_custom_presets_v1') || '[]');
+                const filtered = saved.filter(p => p.id !== id);
+                localStorage.setItem('alquiler_custom_presets_v1', JSON.stringify(filtered));
+                if (activePresetId === id) activePresetId = 'boer-731';
+                loadPresetsFromStorage();
+                showToast('Plantilla eliminada');
+            } catch (e) {}
+        }
+
+        function toggleContractInput(refresh = true) {
+            const show = document.getElementById('toggle-contract').checked;
+            const wrapper = document.getElementById('contract-input-wrapper');
+            wrapper.style.display = show ? 'block' : 'none';
+            if (refresh) updatePreview();
+        }
+
+        // Renderizar el editor de filas de conceptos
+        function renderItemsEditor() {
+            const list = document.getElementById('items-editor-list');
+            list.innerHTML = '';
+
+            currentItems.forEach((item, index) => {
+                const row = document.createElement('div');
+                row.className = 'flex items-center gap-2 bg-slate-50 p-2 rounded-lg border border-slate-200';
+                row.innerHTML = `
+                    <div class="flex-1">
+                        <input type="text" value="${escapeHtml(item.concept)}" 
+                            oninput="updateItemConcept(${index}, this.value)"
+                            placeholder="Descripción del concepto (ej. ALQUILER)"
+                            class="w-full px-2.5 py-1.5 rounded border border-slate-300 text-xs sm:text-sm bg-white focus:ring-2 focus:ring-indigo-500 outline-none">
+                    </div>
+                    <div class="w-36 sm:w-40 relative">
+                        <span class="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 font-mono text-xs">$</span>
+                        <input type="number" step="0.01" value="${item.amount}" 
+                            oninput="updateItemAmount(${index}, this.value)"
+                            placeholder="0.00"
+                            class="w-full pl-6 pr-2.5 py-1.5 rounded border border-slate-300 text-xs sm:text-sm font-mono text-right bg-white focus:ring-2 focus:ring-indigo-500 outline-none">
+                    </div>
+                    <button onclick="removeConceptRow(${index})" class="text-slate-400 hover:text-red-600 p-1.5 rounded-lg hover:bg-red-50 transition" title="Eliminar fila">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                `;
+                list.appendChild(row);
+            });
+        }
+
+        function updateItemConcept(index, value) {
+            currentItems[index].concept = value;
+            updatePreview();
+        }
+
+        function updateItemAmount(index, value) {
+            const num = parseFloat(value);
+            currentItems[index].amount = isNaN(num) ? 0 : num;
+            updatePreview();
+        }
+
+        function addConceptRow(defaultConcept = '', defaultAmount = 0) {
+            const period = document.getElementById('input-period').value.trim().toUpperCase();
+            let conceptName = defaultConcept;
+            if (defaultConcept === 'ALQUILER' && period) {
+                conceptName = `ALQUILER ${period}`;
+            }
+            currentItems.push({ concept: conceptName, amount: defaultAmount });
+            renderItemsEditor();
+            updatePreview();
+        }
+
+        function removeConceptRow(index) {
+            if (currentItems.length <= 1) {
+                currentItems[0] = { concept: '', amount: 0 };
+            } else {
+                currentItems.splice(index, 1);
+            }
+            renderItemsEditor();
+            updatePreview();
+        }
+
+        // Formateador de moneda Argentina con espacio de no separación ($\u00A0) para que NUNCA quede el signo $ arriba del número
+        function formatARS(value, forceDecimals = false) {
+            const num = Number(value) || 0;
+            const hasDecimals = Math.abs(num % 1) > 0.0001;
+            const showDecimals = forceDecimals || hasDecimals;
+
+            const formattedNumber = num.toLocaleString('es-AR', {
+                minimumFractionDigits: showDecimals ? 2 : 0,
+                maximumFractionDigits: 2
+            });
+
+            // \u00A0 es un espacio indivisible: garantiza que "$" y el número jamás se separen en dos renglones
+            return '$\u00A0' + formattedNumber;
+        }
+
+        // Actualizar la vista previa en vivo
+        function updatePreview() {
+            const title = document.getElementById('input-title').value.trim() || 'LIQUIDACIÓN DE PAGO';
+            const tenant = document.getElementById('input-tenant').value.trim() || '-';
+            const property = document.getElementById('input-property').value.trim() || '-';
+            const period = document.getElementById('input-period').value.trim() || '-';
+            const showIssueDate = document.getElementById('toggle-issue-date').checked;
+            const issueDate = document.getElementById('input-issue-date').value.trim();
+            const showContract = document.getElementById('toggle-contract').checked;
+            const contract = document.getElementById('input-contract').value.trim();
+            const showDisclaimer = document.getElementById('toggle-disclaimer').checked;
+            const disclaimer = document.getElementById('input-disclaimer').value.trim();
+            const forceDecimals = document.getElementById('toggle-always-decimals').checked;
+
+            document.getElementById('preview-title').textContent = title;
+            document.getElementById('preview-tenant').textContent = tenant;
+            document.getElementById('preview-property').textContent = property;
+            document.getElementById('preview-period-badge').textContent = period;
+
+            // Fecha de emisión opcional
+            const issueRow = document.getElementById('preview-issue-date-row');
+            if (showIssueDate && issueDate) {
+                issueRow.classList.remove('hidden');
+                document.getElementById('preview-issue-date').textContent = issueDate;
+            } else {
+                issueRow.classList.add('hidden');
+            }
+
+            // Fechas de contrato opcional
+            const contractRow = document.getElementById('preview-contract-row');
+            if (showContract && contract) {
+                contractRow.classList.remove('hidden');
+                document.getElementById('preview-contract').textContent = contract;
+            } else {
+                contractRow.classList.add('hidden');
+            }
+
+            // Renderizar tabla de conceptos y calcular total
+            const tbody = document.getElementById('preview-items-tbody');
+            tbody.innerHTML = '';
+
+            // Si algún item tiene centavos, también mostramos centavos en el total
+            const anyItemHasCents = currentItems.some(i => Math.abs((Number(i.amount) || 0) % 1) > 0.0001);
+            let total = 0;
+
+            currentItems.forEach(item => {
+                const amount = Number(item.amount) || 0;
+                total += amount;
+
+                const tr = document.createElement('tr');
+                tr.innerHTML = `
+                    <td class="py-2.5 px-2.5 font-medium text-slate-800">${escapeHtml(item.concept || 'Concepto')}</td>
+                    <td class="py-2.5 px-2.5 font-semibold text-slate-900 amount-cell">${formatARS(amount, forceDecimals)}</td>
+                `;
+                tbody.appendChild(tr);
+            });
+
+            document.getElementById('preview-total').textContent = formatARS(total, forceDecimals || anyItemHasCents);
+
+            // Nota al pie
+            const disclaimerEl = document.getElementById('preview-disclaimer');
+            if (showDisclaimer && disclaimer) {
+                disclaimerEl.parentElement.classList.remove('hidden');
+                disclaimerEl.textContent = disclaimer;
+            } else {
+                disclaimerEl.parentElement.classList.add('hidden');
+            }
+        }
+
+        // Generar nombre de archivo limpio
+        function getCleanFileName(ext) {
+            const prop = (document.getElementById('input-property').value || 'Recibo')
+                .trim()
+                .replace(/[^a-zA-Z0-9]+/g, '_');
+            const per = (document.getElementById('input-period').value || '')
+                .trim()
+                .replace(/[^a-zA-Z0-9]+/g, '_');
+            return `Recibo_${prop}${per ? '_' + per : ''}.${ext}`;
+        }
+
+        // Exportar como imagen JPG de alta resolución
+        async function downloadJPG() {
+            const btn = document.getElementById('btn-jpg');
+            const originalHtml = btn.innerHTML;
+            btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Generando...';
+            btn.disabled = true;
+
+            try {
+                const element = document.getElementById('ticket-capture-area');
+                const canvas = await html2canvas(element, {
+                    scale: 3,
+                    backgroundColor: '#ffffff',
+                    useCORS: true,
+                    logging: false
+                });
+
+                const link = document.createElement('a');
+                link.download = getCleanFileName('jpg');
+                link.href = canvas.toDataURL('image/jpeg', 0.96);
+                link.click();
+                showToast('Imagen JPG descargada con éxito');
+            } catch (err) {
+                console.error(err);
+                showToast('Error al generar la imagen JPG', true);
+            } finally {
+                btn.innerHTML = originalHtml;
+                btn.disabled = false;
+            }
+        }
+
+        // Exportar como PDF ajustado exactamente a 1 sola hoja del tamaño del ticket
+        async function downloadPDF() {
+            const btn = document.getElementById('btn-pdf');
+            const originalHtml = btn.innerHTML;
+            btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Generando...';
+            btn.disabled = true;
+
+            try {
+                const element = document.getElementById('ticket-capture-area');
+                const canvas = await html2canvas(element, {
+                    scale: 3,
+                    backgroundColor: '#ffffff',
+                    useCORS: true,
+                    logging: false
+                });
+
+                const imgData = canvas.toDataURL('image/jpeg', 0.98);
+                const { jsPDF } = window.jspdf;
+
+                // Calculamos dimensiones exactas en milímetros para que ocupe estrictamente 1 sola página sin cortes
+                const pdfWidthMm = 127; // 5 pulgadas exactas (formato compacto)
+                const pdfHeightMm = (canvas.height * pdfWidthMm) / canvas.width;
+
+                const pdf = new jsPDF({
+                    orientation: pdfWidthMm > pdfHeightMm ? 'l' : 'p',
+                    unit: 'mm',
+                    format: [pdfWidthMm, pdfHeightMm]
+                });
+
+                pdf.addImage(imgData, 'JPEG', 0, 0, pdfWidthMm, pdfHeightMm);
+                pdf.save(getCleanFileName('pdf'));
+                showToast('PDF de 1 hoja descargado con éxito');
+            } catch (err) {
+                console.error(err);
+                showToast('Error al generar el PDF', true);
+            } finally {
+                btn.innerHTML = originalHtml;
+                btn.disabled = false;
+            }
+        }
+
+        // Copiar el código fuente completo para GitHub Pages
+        function copySourceCode() {
+            const htmlContent = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+            const textarea = document.createElement('textarea');
+            textarea.value = htmlContent;
+            document.body.appendChild(textarea);
+            textarea.select();
+            document.execCommand('copy');
+            document.body.removeChild(textarea);
+            showToast('¡Código HTML copiado! Pegalo como index.html en tu repositorio de GitHub');
+        }
+
+        function showToast(message, isError = false) {
+            const toast = document.getElementById('toast');
+            const icon = document.getElementById('toast-icon');
+            const msg = document.getElementById('toast-message');
+
+            msg.textContent = message;
+            icon.className = isError 
+                ? 'fa-solid fa-circle-exclamation text-red-400 text-lg'
+                : 'fa-solid fa-circle-check text-emerald-400 text-lg';
+
+            toast.classList.remove('toast-exit');
+            toast.classList.add('toast-enter');
+
+            setTimeout(() => {
+                toast.classList.remove('toast-enter');
+                toast.classList.add('toast-exit');
+            }, 3400);
+        }
+
+        function escapeHtml(str) {
+            return String(str || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+    </script>
+</body>
+</html>
